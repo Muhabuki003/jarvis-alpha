@@ -1,0 +1,852 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>JARVIS 3D Hand Controller</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Rajdhani:wght@300;500;700&display=swap');
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Rajdhani', sans-serif;
+            background: #000;
+            overflow: hidden;
+            user-select: none;
+        }
+
+        #canvas-container {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            z-index: 1;
+        }
+
+        #video-input {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            object-fit: cover;
+            opacity: 0;
+            z-index: 0;
+            transform: scaleX(-1);
+        }
+
+        .ar-mode #video-input {
+            opacity: 0.4;
+            z-index: 0;
+        }
+
+        .ar-mode #canvas-container {
+            mix-blend-mode: normal;
+        }
+
+        #hand-canvas {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            z-index: 10;
+            pointer-events: none;
+            transform: scaleX(-1);
+        }
+
+        .hud {
+            position: fixed;
+            z-index: 100;
+            pointer-events: none;
+        }
+
+        .hud-panel {
+            background: rgba(0, 20, 40, 0.7);
+            border: 1px solid rgba(0, 255, 255, 0.3);
+            backdrop-filter: blur(10px);
+            pointer-events: auto;
+        }
+
+        .hud-text {
+            color: #00ffff;
+            text-shadow: 0 0 10px rgba(0, 255, 255, 0.5);
+        }
+
+        .hud-accent {
+            color: #ff6600;
+            text-shadow: 0 0 10px rgba(255, 102, 0, 0.5);
+        }
+
+        .gesture-indicator {
+            position: absolute;
+            width: 60px;
+            height: 60px;
+            border: 2px solid rgba(0, 255, 255, 0.5);
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 24px;
+            transition: all 0.2s;
+            background: rgba(0, 0, 0, 0.5);
+        }
+
+        .gesture-indicator.active {
+            border-color: #00ffff;
+            background: rgba(0, 255, 255, 0.2);
+            box-shadow: 0 0 20px rgba(0, 255, 255, 0.5);
+            transform: scale(1.1);
+        }
+
+        .loading-screen {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: #000;
+            z-index: 1000;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            transition: opacity 0.5s;
+        }
+
+        .loading-ring {
+            width: 80px;
+            height: 80px;
+            border: 3px solid transparent;
+            border-top-color: #00ffff;
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+        }
+
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
+
+        .scan-line {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 2px;
+            background: linear-gradient(90deg, transparent, #00ffff, transparent);
+            animation: scan 3s linear infinite;
+            opacity: 0.5;
+            z-index: 50;
+            pointer-events: none;
+        }
+
+        @keyframes scan {
+            0% { top: 0%; }
+            100% { top: 100%; }
+        }
+
+        .file-input-wrapper {
+            position: relative;
+            overflow: hidden;
+            display: inline-block;
+        }
+
+        .file-input-wrapper input[type=file] {
+            position: absolute;
+            left: -9999px;
+        }
+
+        .btn-jarvis {
+            background: linear-gradient(135deg, rgba(0, 255, 255, 0.1), rgba(0, 100, 200, 0.2));
+            border: 1px solid rgba(0, 255, 255, 0.4);
+            color: #00ffff;
+            padding: 12px 24px;
+            font-family: 'Rajdhani', sans-serif;
+            font-weight: 700;
+            font-size: 14px;
+            cursor: pointer;
+            transition: all 0.3s;
+            text-transform: uppercase;
+            letter-spacing: 2px;
+            position: relative;
+            overflow: hidden;
+        }
+
+        .btn-jarvis:hover {
+            background: rgba(0, 255, 255, 0.2);
+            box-shadow: 0 0 20px rgba(0, 255, 255, 0.4);
+            transform: translateY(-2px);
+        }
+
+        .btn-jarvis::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: -100%;
+            width: 100%;
+            height: 100%;
+            background: linear-gradient(90deg, transparent, rgba(0, 255, 255, 0.4), transparent);
+            transition: left 0.5s;
+        }
+
+        .btn-jarvis:hover::before {
+            left: 100%;
+        }
+
+        .status-ring {
+            position: fixed;
+            bottom: 30px;
+            right: 30px;
+            width: 100px;
+            height: 100px;
+            border: 2px solid rgba(0, 255, 255, 0.2);
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .status-ring::before {
+            content: '';
+            position: absolute;
+            width: 80%;
+            height: 80%;
+            border: 2px solid rgba(0, 255, 255, 0.4);
+            border-radius: 50%;
+            animation: pulse 2s ease-in-out infinite;
+        }
+
+        @keyframes pulse {
+            0%, 100% { transform: scale(1); opacity: 0.5; }
+            50% { transform: scale(1.1); opacity: 1; }
+        }
+
+        .coordinates {
+            font-family: 'Courier New', monospace;
+            font-size: 12px;
+            color: rgba(0, 255, 255, 0.7);
+        }
+
+        .mode-toggle {
+            position: fixed;
+            top: 20px;
+            right: 20px;
+            z-index: 100;
+        }
+
+        .instruction-panel {
+            position: fixed;
+            bottom: 20px;
+            left: 20px;
+            max-width: 300px;
+        }
+    </style>
+<base target="_blank">
+</head>
+<body>
+    <!-- Loading Screen -->
+    <div id="loading" class="loading-screen">
+        <div class="loading-ring"></div>
+        <p class="hud-text mt-4 text-lg tracking-widest">INITIALIZING JARVIS...</p>
+        <p class="text-gray-500 text-sm mt-2">Loading Hand Tracking Models</p>
+    </div>
+
+    <!-- Camera Input (Hidden by default, shown in AR mode) -->
+    <video id="video-input" playsinline></video>
+
+    <!-- 3D Canvas -->
+    <div id="canvas-container"></div>
+
+    <!-- Hand Tracking Overlay -->
+    <canvas id="hand-canvas"></canvas>
+
+    <!-- Scan Line Effect -->
+    <div class="scan-line"></div>
+
+    <!-- Mode Toggle -->
+    <div class="mode-toggle hud-panel p-4 rounded-lg">
+        <label class="flex items-center space-x-3 cursor-pointer">
+            <span class="hud-text text-sm font-bold">AR MODE</span>
+            <input type="checkbox" id="ar-toggle" class="hidden">
+            <div class="w-12 h-6 bg-gray-800 rounded-full relative border border-cyan-500/30">
+                <div id="toggle-dot" class="w-4 h-4 bg-cyan-500 rounded-full absolute top-1 left-1 transition-all shadow-[0_0_10px_rgba(0,255,255,0.8)]"></div>
+            </div>
+        </label>
+    </div>
+
+    <!-- Top Control Panel -->
+    <div class="hud top-6 left-6">
+        <div class="hud-panel p-6 rounded-lg max-w-sm">
+            <h1 class="text-2xl font-bold hud-text mb-1 tracking-wider">J.A.R.V.I.S.</h1>
+            <p class="text-xs text-gray-400 mb-4 tracking-widest">3D HAND INTERFACE SYSTEM</p>
+
+            <div class="file-input-wrapper mb-4 w-full">
+                <input type="file" id="file-input" accept=".glb,.gltf,.obj,.fbx" />
+                <label for="file-input" class="btn-jarvis w-full block text-center cursor-pointer">
+                    LOAD 3D MODEL
+                </label>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2 text-xs">
+                <div class="flex items-center space-x-2">
+                    <div id="hand-l-status" class="w-2 h-2 rounded-full bg-red-500"></div>
+                    <span class="text-gray-400">LEFT HAND</span>
+                </div>
+                <div class="flex items-center space-x-2">
+                    <div id="hand-r-status" class="w-2 h-2 rounded-full bg-red-500"></div>
+                    <span class="text-gray-400">RIGHT HAND</span>
+                </div>
+            </div>
+
+            <div class="mt-4 pt-4 border-t border-cyan-900/50">
+                <div class="coordinates grid grid-cols-3 gap-2 text-xs">
+                    <div>X: <span id="pos-x" class="text-cyan-400">0.00</span></div>
+                    <div>Y: <span id="pos-y" class="text-cyan-400">0.00</span></div>
+                    <div>Z: <span id="pos-z" class="text-cyan-400">0.00</span></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Gesture Indicators -->
+    <div id="gesture-container" class="hud" style="display: none;">
+        <div id="grab-indicator" class="gesture-indicator" style="top: 50%; left: 50%;">
+            ✊
+        </div>
+    </div>
+
+    <!-- Instructions -->
+    <div class="hud instruction-panel">
+        <div class="hud-panel p-4 rounded-lg">
+            <h3 class="hud-text font-bold mb-2 text-sm">GESTURE CONTROLS</h3>
+            <ul class="text-xs space-y-2 text-gray-300">
+                <li class="flex items-start space-x-2">
+                    <span class="text-cyan-400">✊</span>
+                    <span><strong>PINCH & HOLD</strong> - Grab model</span>
+                </li>
+                <li class="flex items-start space-x-2">
+                    <span class="text-cyan-400">🤲</span>
+                    <span><strong>TWO HANDS APART</strong> - Zoom out</span>
+                </li>
+                <li class="flex items-start space-x-2">
+                    <span class="text-cyan-400">👌</span>
+                    <span><strong>TWO HANDS CLOSE</strong> - Zoom in</span>
+                </li>
+                <li class="flex items-start space-x-2">
+                    <span class="text-cyan-400">🔄</span>
+                    <span><strong>WRIST TWIST</strong> - Rotate</span>
+                </li>
+            </ul>
+        </div>
+    </div>
+
+    <!-- Status Ring -->
+    <div class="status-ring hud">
+        <div class="text-center">
+            <div id="fps-counter" class="hud-text text-lg font-bold">60</div>
+            <div class="text-xs text-gray-500">FPS</div>
+        </div>
+    </div>
+
+    <script>
+        // Global Variables
+        let scene, camera, renderer, currentModel = null;
+        let hands, cameraUtils;
+        let isGrabbing = false;
+        let grabHand = null;
+        let modelPosition = new THREE.Vector3(0, 0, 0);
+        let modelRotation = new THREE.Euler(0, 0, 0);
+        let modelScale = 1;
+        let lastHandPositions = {};
+        let initialGrabData = null;
+        let initialModelState = null;
+        let isARMode = false;
+        let videoElement, handCanvas, handCtx;
+        let gestureContainer;
+
+        // DOM Elements
+        const loadingScreen = document.getElementById('loading');
+        const arToggle = document.getElementById('ar-toggle');
+        const toggleDot = document.getElementById('toggle-dot');
+        const fileInput = document.getElementById('file-input');
+        const handLStatus = document.getElementById('hand-l-status');
+        const handRStatus = document.getElementById('hand-r-status');
+        const grabIndicator = document.getElementById('grab-indicator');
+
+        // Initialize
+        async function init() {
+            videoElement = document.getElementById('video-input');
+            handCanvas = document.getElementById('hand-canvas');
+            handCtx = handCanvas.getContext('2d');
+            gestureContainer = document.getElementById('gesture-container');
+
+            // Set canvas size
+            handCanvas.width = window.innerWidth;
+            handCanvas.height = window.innerHeight;
+
+            // Initialize Three.js
+            initThreeJS();
+
+            // Initialize Hand Tracking
+            await initHandTracking();
+
+            // Hide loading
+            loadingScreen.style.opacity = '0';
+            setTimeout(() => loadingScreen.style.display = 'none', 500);
+
+            // Start animation loop
+            animate();
+        }
+
+        function initThreeJS() {
+            const container = document.getElementById('canvas-container');
+
+            // Scene
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x000000);
+
+            // Camera
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+            camera.position.z = 5;
+
+            // Renderer
+            renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(window.devicePixelRatio);
+            renderer.shadowMap.enabled = true;
+            container.appendChild(renderer.domElement);
+
+            // Lights
+            const ambientLight = new THREE.AmbientLight(0x404040, 2);
+            scene.add(ambientLight);
+
+            const directionalLight = new THREE.DirectionalLight(0x00ffff, 1);
+            directionalLight.position.set(5, 5, 5);
+            directionalLight.castShadow = true;
+            scene.add(directionalLight);
+
+            const pointLight = new THREE.PointLight(0xff6600, 0.5);
+            pointLight.position.set(-5, 3, -5);
+            scene.add(pointLight);
+
+            // Grid helper (visible in black mode)
+            const gridHelper = new THREE.GridHelper(20, 20, 0x00ffff, 0x003333);
+            gridHelper.position.y = -2;
+            scene.add(gridHelper);
+
+            // Default cube (placeholder)
+            createDefaultModel();
+
+            // Handle resize
+            window.addEventListener('resize', onWindowResize, false);
+        }
+
+        function createDefaultModel() {
+            const geometry = new THREE.BoxGeometry(1, 1, 1);
+            const material = new THREE.MeshPhongMaterial({ 
+                color: 0x00ffff,
+                emissive: 0x004444,
+                specular: 0xffffff,
+                shininess: 100,
+                transparent: true,
+                opacity: 0.9
+            });
+            const cube = new THREE.Mesh(geometry, material);
+            cube.castShadow = true;
+            cube.receiveShadow = true;
+
+            // Add wireframe
+            const wireframe = new THREE.LineSegments(
+                new THREE.EdgesGeometry(geometry),
+                new THREE.LineBasicMaterial({ color: 0xffffff, linewidth: 2 })
+            );
+            cube.add(wireframe);
+
+            currentModel = cube;
+            scene.add(currentModel);
+        }
+
+        async function initHandTracking() {
+            hands = new Hands({locateFile: (file) => {
+                return `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`;
+            }});
+
+            hands.setOptions({
+                maxNumHands: 2,
+                modelComplexity: 1,
+                minDetectionConfidence: 0.7,
+                minTrackingConfidence: 0.7
+            });
+
+            hands.onResults(onHandResults);
+
+            const camera = new Camera(videoElement, {
+                onFrame: async () => {
+                    await hands.send({image: videoElement});
+                },
+                width: 1280,
+                height: 720
+            });
+
+            await camera.start();
+        }
+
+        function onHandResults(results) {
+            // Clear hand canvas
+            handCtx.clearRect(0, 0, handCanvas.width, handCanvas.height);
+
+            // Update hand status indicators
+            let leftHand = null;
+            let rightHand = null;
+
+            if (results.multiHandLandmarks) {
+                for (let i = 0; i < results.multiHandLandmarks.length; i++) {
+                    const landmarks = results.multiHandLandmarks[i];
+                    const handedness = results.multiHandedness[i].label;
+
+                    // Draw hand landmarks
+                    drawHand(landmarks);
+
+                    // Track hands
+                    if (handedness === 'Left') {
+                        leftHand = landmarks;
+                        handLStatus.className = 'w-2 h-2 rounded-full bg-green-500 shadow-[0_0_10px_rgba(0,255,0,0.8)]';
+                    } else {
+                        rightHand = landmarks;
+                        handRStatus.className = 'w-2 h-2 rounded-full bg-green-500 shadow-[0_0_10px_rgba(0,255,0,0.8)]';
+                    }
+                }
+            }
+
+            // Reset status if hands not found
+            if (!leftHand) handLStatus.className = 'w-2 h-2 rounded-full bg-red-500';
+            if (!rightHand) handRStatus.className = 'w-2 h-2 rounded-full bg-red-500';
+
+            // Process gestures
+            processGestures(leftHand, rightHand);
+        }
+
+        function drawHand(landmarks) {
+            // Draw connections
+            const connections = [
+                [0,1],[1,2],[2,3],[3,4],
+                [0,5],[5,6],[6,7],[7,8],
+                [0,9],[9,10],[10,11],[11,12],
+                [0,13],[13,14],[14,15],[15,16],
+                [0,17],[17,18],[18,19],[19,20],
+                [5,9],[9,13],[13,17]
+            ];
+
+            handCtx.strokeStyle = 'rgba(0, 255, 255, 0.6)';
+            handCtx.lineWidth = 2;
+
+            connections.forEach(([start, end]) => {
+                const x1 = landmarks[start].x * handCanvas.width;
+                const y1 = landmarks[start].y * handCanvas.height;
+                const x2 = landmarks[end].x * handCanvas.width;
+                const y2 = landmarks[end].y * handCanvas.height;
+
+                handCtx.beginPath();
+                handCtx.moveTo(x1, y1);
+                handCtx.lineTo(x2, y2);
+                handCtx.stroke();
+            });
+
+            // Draw landmarks
+            landmarks.forEach((landmark, index) => {
+                const x = landmark.x * handCanvas.width;
+                const y = landmark.y * handCanvas.height;
+
+                handCtx.beginPath();
+                handCtx.arc(x, y, index === 8 || index === 4 ? 8 : 5, 0, 2 * Math.PI);
+                handCtx.fillStyle = index === 8 || index === 4 ? '#ff6600' : '#00ffff';
+                handCtx.fill();
+
+                // Glow effect for fingertips
+                if (index === 8 || index === 4) {
+                    handCtx.beginPath();
+                    handCtx.arc(x, y, 15, 0, 2 * Math.PI);
+                    handCtx.fillStyle = 'rgba(255, 102, 0, 0.3)';
+                    handCtx.fill();
+                }
+            });
+        }
+
+        function processGestures(leftHand, rightHand) {
+            const hands = [];
+            if (leftHand) hands.push({ landmarks: leftHand, label: 'left' });
+            if (rightHand) hands.push({ landmarks: rightHand, label: 'right' });
+
+            // Check for grab gesture (pinch between thumb and index)
+            let grabbingHand = null;
+
+            for (let hand of hands) {
+                const thumbTip = hand.landmarks[4];
+                const indexTip = hand.landmarks[8];
+                const distance = Math.sqrt(
+                    Math.pow(thumbTip.x - indexTip.x, 2) + 
+                    Math.pow(thumbTip.y - indexTip.y, 2)
+                );
+
+                // Pinch threshold
+                if (distance < 0.05) {
+                    grabbingHand = hand;
+                    break;
+                }
+            }
+
+            // Handle grab
+            if (grabbingHand && !isGrabbing) {
+                // Start grab
+                isGrabbing = true;
+                grabHand = grabbingHand;
+
+                // Store initial state
+                const thumbTip = grabbingHand.landmarks[4];
+                const indexTip = grabbingHand.landmarks[8];
+                const pinchCenter = {
+                    x: (thumbTip.x + indexTip.x) / 2,
+                    y: (thumbTip.y + indexTip.y) / 2,
+                    z: (thumbTip.z + indexTip.z) / 2
+                };
+
+                initialGrabData = {
+                    hand: grabbingHand.label,
+                    pinchCenter: pinchCenter,
+                    wrist: grabbingHand.landmarks[0]
+                };
+
+                initialModelState = {
+                    position: currentModel.position.clone(),
+                    rotation: currentModel.rotation.clone(),
+                    scale: currentModel.scale.x
+                };
+
+                // Show grab indicator
+                updateGrabIndicator(grabbingHand.landmarks[8]);
+                grabIndicator.classList.add('active');
+
+            } else if (!grabbingHand && isGrabbing) {
+                // Release grab
+                isGrabbing = false;
+                grabHand = null;
+                initialGrabData = null;
+                initialModelState = null;
+                grabIndicator.classList.remove('active');
+
+            } else if (isGrabbing && grabbingHand) {
+                // Continue grabbing - move model
+                updateGrabbedModel(grabbingHand);
+                updateGrabIndicator(grabbingHand.landmarks[8]);
+            }
+
+            // Handle two-hand gestures (zoom/rotate)
+            if (hands.length === 2 && !isGrabbing) {
+                processTwoHandGestures(hands[0], hands[1]);
+            }
+
+            // Update coordinate display
+            if (currentModel) {
+                document.getElementById('pos-x').textContent = currentModel.position.x.toFixed(2);
+                document.getElementById('pos-y').textContent = currentModel.position.y.toFixed(2);
+                document.getElementById('pos-z').textContent = currentModel.position.z.toFixed(2);
+            }
+        }
+
+        function updateGrabbedModel(hand) {
+            if (!initialGrabData || !initialModelState) return;
+
+            const thumbTip = hand.landmarks[4];
+            const indexTip = hand.landmarks[8];
+            const currentPinch = {
+                x: (thumbTip.x + indexTip.x) / 2,
+                y: (thumbTip.y + indexTip.y) / 2,
+                z: (thumbTip.z + indexTip.z) / 2
+            };
+
+            // Calculate movement delta (inverted X for mirror effect)
+            const deltaX = (initialGrabData.pinchCenter.x - currentPinch.x) * 10;
+            const deltaY = (currentPinch.y - initialGrabData.pinchCenter.y) * 10;
+            const deltaZ = (initialGrabData.pinchCenter.z - currentPinch.z) * 5;
+
+            // Apply movement with smoothing
+            currentModel.position.x = initialModelState.position.x + deltaX;
+            currentModel.position.y = initialModelState.position.y + deltaY;
+            currentModel.position.z = initialModelState.position.z + deltaZ;
+
+            // Wrist rotation control
+            const wrist = hand.landmarks[0];
+            const middleFinger = hand.landmarks[9];
+
+            // Calculate hand orientation
+            const dx = middleFinger.x - wrist.x;
+            const dy = middleFinger.y - wrist.y;
+
+            // Map to rotation (subtle rotation based on hand tilt)
+            currentModel.rotation.y = initialModelState.rotation.y + dx * 2;
+            currentModel.rotation.x = initialModelState.rotation.x - dy * 2;
+        }
+
+        function processTwoHandGestures(hand1, hand2) {
+            // Calculate distance between hands (using wrist positions)
+            const wrist1 = hand1.landmarks[0];
+            const wrist2 = hand2.landmarks[0];
+
+            const currentDistance = Math.sqrt(
+                Math.pow(wrist1.x - wrist2.x, 2) + 
+                Math.pow(wrist1.y - wrist2.y, 2)
+            );
+
+            // Store last distance for delta calculation
+            if (!lastHandPositions.twoHandDistance) {
+                lastHandPositions.twoHandDistance = currentDistance;
+                lastHandPositions.initialScale = currentModel.scale.x;
+                return;
+            }
+
+            // Zoom based on hand spread
+            const distanceDelta = currentDistance - lastHandPositions.twoHandDistance;
+            const zoomFactor = 1 + distanceDelta * 2;
+
+            if (Math.abs(distanceDelta) > 0.01) {
+                const newScale = Math.max(0.1, Math.min(5, lastHandPositions.initialScale * zoomFactor));
+                currentModel.scale.set(newScale, newScale, newScale);
+            }
+
+            // Rotation based on hand angle
+            const angle = Math.atan2(wrist2.y - wrist1.y, wrist2.x - wrist1.x);
+            if (lastHandPositions.twoHandAngle) {
+                const angleDelta = angle - lastHandPositions.twoHandAngle;
+                currentModel.rotation.z += angleDelta * 0.5;
+            }
+
+            lastHandPositions.twoHandDistance = currentDistance;
+            lastHandPositions.twoHandAngle = angle;
+        }
+
+        function updateGrabIndicator(landmark) {
+            const x = landmark.x * window.innerWidth;
+            const y = landmark.y * window.innerHeight;
+
+            grabIndicator.style.left = x + 'px';
+            grabIndicator.style.top = y + 'px';
+            grabIndicator.style.transform = 'translate(-50%, -50%) scaleX(-1)';
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            handCanvas.width = window.innerWidth;
+            handCanvas.height = window.innerHeight;
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+
+            // Idle animation when not interacting
+            if (!isGrabbing && currentModel) {
+                currentModel.rotation.y += 0.002;
+            }
+
+            renderer.render(scene, camera);
+
+            // Update FPS
+            updateFPS();
+        }
+
+        let lastTime = performance.now();
+        let frames = 0;
+
+        function updateFPS() {
+            frames++;
+            const currentTime = performance.now();
+            if (currentTime - lastTime >= 1000) {
+                document.getElementById('fps-counter').textContent = frames;
+                frames = 0;
+                lastTime = currentTime;
+            }
+        }
+
+        // File loading
+        fileInput.addEventListener('change', (e) => {
+            const file = e.target.files[0];
+            if (!file) return;
+
+            const url = URL.createObjectURL(file);
+            const loader = new THREE.GLTFLoader();
+
+            loader.load(url, (gltf) => {
+                if (currentModel) scene.remove(currentModel);
+
+                currentModel = gltf.scene;
+
+                // Center and scale
+                const box = new THREE.Box3().setFromObject(currentModel);
+                const center = box.getCenter(new THREE.Vector3());
+                const size = box.getSize(new THREE.Vector3());
+
+                const maxDim = Math.max(size.x, size.y, size.z);
+                const scale = 2 / maxDim;
+
+                currentModel.scale.set(scale, scale, scale);
+                currentModel.position.sub(center.multiplyScalar(scale));
+
+                // Add material glow
+                currentModel.traverse((child) => {
+                    if (child.isMesh) {
+                        child.material.emissive = new THREE.Color(0x004444);
+                        child.material.emissiveIntensity = 0.2;
+                    }
+                });
+
+                scene.add(currentModel);
+
+                // Reset position
+                modelPosition.set(0, 0, 0);
+                modelRotation.set(0, 0, 0);
+                modelScale = 1;
+
+            }, undefined, (error) => {
+                console.error('Error loading model:', error);
+                alert('Error loading model. Please try a different file.');
+            });
+        });
+
+        // AR Mode Toggle
+        arToggle.addEventListener('change', (e) => {
+            isARMode = e.target.checked;
+
+            if (isARMode) {
+                document.body.classList.add('ar-mode');
+                toggleDot.style.left = 'auto';
+                toggleDot.style.right = '4px';
+                scene.background = null;
+                renderer.setClearColor(0x000000, 0);
+            } else {
+                document.body.classList.remove('ar-mode');
+                toggleDot.style.left = '4px';
+                toggleDot.style.right = 'auto';
+                scene.background = new THREE.Color(0x000000);
+                renderer.setClearColor(0x000000, 1);
+            }
+        });
+
+        // Start
+        init();
+    </script>
+</body>
+</html>
